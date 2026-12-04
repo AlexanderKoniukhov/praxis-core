@@ -13,6 +13,7 @@ import {
   type WorkflowState,
 } from "./index.js";
 import { applyAsUser } from "./human-act-testing.js";
+import { gherkinLines, renderGherkinHtml } from "./review-html.js";
 
 const NOW = new Date("2026-10-26T10:00:00.000Z");
 const apply = (state: WorkflowState | null, command: Record<string, unknown>) => applyAsUser(state, command, { now: NOW });
@@ -344,5 +345,63 @@ describe("HTML story plan and stories review", () => {
     const { next } = applyPlan(s, p.decisions());
     expect(next.stories[0].status).toBe("excluded");
     expect(page(next, "stories").html).toContain("Restore this story");
+  });
+});
+
+describe("criteria shown in Gherkin form", () => {
+  const AC = "Дано агроном решил, что работа выполнена плохо, когда наряд «на проверке у агронома», тогда он может вернуть его бригадиру так же, как обычный наряд.";
+
+  it("puts every keyword on its own line, upper case, text unchanged", () => {
+    expect(gherkinLines(AC)).toEqual([
+      { keyword: "ДАНО", text: "агроном решил, что работа выполнена плохо," },
+      { keyword: "КОГДА", text: "наряд «на проверке у агронома»," },
+      { keyword: "ТОГДА", text: "он может вернуть его бригадиру так же, как обычный наряд." },
+    ]);
+    expect(gherkinLines("Given a user, WHEN they save, then it is stored").map((l) => l.keyword)).toEqual(["GIVEN", "WHEN", "THEN"]);
+  });
+
+  it("does not treat parts of other words as keywords and keeps text before the first keyword", () => {
+    expect(gherkinLines("Тогдашний режим, когда-то введённый")).toEqual([{ keyword: null, text: "Тогдашний режим, когда-то введённый" }]);
+    expect(gherkinLines("Контекст. Когда нажато, тогда сохранено")).toEqual([
+      { keyword: null, text: "Контекст." },
+      { keyword: "КОГДА", text: "нажато," },
+      { keyword: "ТОГДА", text: "сохранено" },
+    ]);
+    expect(gherkinLines("")).toEqual([{ keyword: null, text: "" }]);
+  });
+
+  it("renders bold keyword lines, escapes the text and keeps the stored statement in the edit field", () => {
+    expect(renderGherkinHtml("Дано <b>x</b>, когда y, тогда z")).toBe(
+      '<span class="gl"><b class="kw">ДАНО</b> &lt;b&gt;x&lt;/b&gt;,</span><span class="gl"><b class="kw">КОГДА</b> y,</span><span class="gl"><b class="kw">ТОГДА</b> z</span>',
+    );
+    let s = base();
+    s = ok(s, { action: "add-requirement", id: "REQ-ORD-003", statement: "Gherkin", acceptanceCriteria: [AC] });
+    const p = page(s, "requirements");
+    const view = p.doc.querySelector('[data-ac*="REQ-ORD-003"] [data-f=ac-view]') as HTMLElement;
+    expect(view.querySelectorAll(".gl")).toHaveLength(3);
+    expect(view.querySelector(".kw")!.textContent).toBe("ДАНО");
+    const ta = p.doc.querySelector('[data-ac*="REQ-ORD-003"] [data-f=ac-statement]') as HTMLTextAreaElement;
+    expect(ta.value).toBe(AC);
+    expect(ta.hidden).toBe(true);
+  });
+
+  it("opens the text field with Edit text and redraws the lines with Done", () => {
+    let s = base();
+    s = ok(s, { action: "add-requirement", id: "REQ-ORD-003", statement: "Gherkin", acceptanceCriteria: [AC] });
+    const p = page(s, "requirements");
+    const row = p.doc.querySelector('[data-ac*="REQ-ORD-003"]') as HTMLElement;
+    const btn = row.querySelector("[data-f=ac-edit]") as HTMLButtonElement;
+    const ta = row.querySelector("[data-f=ac-statement]") as HTMLTextAreaElement;
+    const view = row.querySelector("[data-f=ac-view]") as HTMLElement;
+    btn.click();
+    expect(ta.hidden).toBe(false);
+    expect(view.hidden).toBe(true);
+    ta.value = "Дано А, когда Б, тогда В";
+    btn.click();
+    expect(ta.hidden).toBe(true);
+    expect(view.hidden).toBe(false);
+    expect([...view.querySelectorAll(".gl")].map((n) => n.textContent)).toEqual(["ДАНО А,", "КОГДА Б,", "ТОГДА В"]);
+    const changed = p.decisions().requirements.requirements[0].criteria[0];
+    expect(changed.statement).toBe("Дано А, когда Б, тогда В");
   });
 });
